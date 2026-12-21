@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/zkrebbekx/dot2svg/compare/v0.2.0...v0.2.1) (2026-12-21)
+
+
+### Features
+
+* report DOT syntax errors as *ParseError with the line ([#19](https://github.com/zkrebbekx/dot2svg/issues/19)) ([e923751](https://github.com/zkrebbekx/dot2svg/commit/e923751c6329d053d372ba0ad5c484a2f343e2a0))
+
 ## [0.2.0](https://github.com/zkrebbekx/dot2svg/compare/v0.1.1...v0.2.0) (2026-12-21)
 
 
