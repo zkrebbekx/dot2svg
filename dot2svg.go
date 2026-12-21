@@ -21,14 +21,28 @@ import (
 	mermaid "github.com/zkrebbekx/go-mermaid"
 )
 
+// ParseError reports malformed DOT source. Use [errors.As] to read the line.
+type ParseError struct {
+	Line int    // 1-based line of the problem
+	Msg  string // what is wrong, without the position
+}
+
+func (e *ParseError) Error() string {
+	return fmt.Sprintf("dot2svg: line %d: %s", e.Line, e.Msg)
+}
+
+func parseErrorf(line int, format string, args ...any) error {
+	return &ParseError{Line: line, Msg: fmt.Sprintf(format, args...)}
+}
+
 // ToMermaid parses a DOT source document and returns the equivalent
-// Mermaid flowchart source.
+// Mermaid flowchart source. A syntax error is a [*ParseError].
 func ToMermaid(src []byte) (string, error) {
 	g, err := parseDOT(string(src))
 	if err != nil {
-		return "", fmt.Errorf("dot2svg: %w", err)
+		return "", err
 	}
-	return toMermaid(g), nil
+	return mermaidSource(g), nil
 }
 
 // Render parses a DOT source document and renders it straight to SVG via

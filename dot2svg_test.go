@@ -1,13 +1,14 @@
 package dot2svg_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/zkrebbekx/dot2svg"
-
 	. "github.com/smartystreets/goconvey/convey"
+
+	"github.com/zkrebbekx/dot2svg"
 )
 
 func TestToMermaidBasics(t *testing.T) {
@@ -246,8 +247,38 @@ func TestToMermaidBasics(t *testing.T) {
 		Convey("When converted to Mermaid", func() {
 			_, err := dot2svg.ToMermaid(src)
 
-			Convey("Then it returns an error", func() {
-				So(err, ShouldNotBeNil)
+			Convey("Then it returns a ParseError with the line", func() {
+				var pe *dot2svg.ParseError
+				So(errors.As(err, &pe), ShouldBeTrue)
+				So(pe.Line, ShouldEqual, 1)
+				So(err.Error(), ShouldEqual, `dot2svg: line 1: expected 'graph' or 'digraph', got "not"`)
+			})
+		})
+	})
+
+	Convey("Given DOT with an error on a later line", t, func() {
+		cases := []struct {
+			src  string
+			line int
+			msg  string
+		}{
+			{"digraph {\n  A -> \"B\n}", 2, "unterminated string"},
+			{"digraph {\n\n  A - B\n}", 3, "unexpected '-'"},
+			{"digraph {\n  A -> B @\n}", 2, "unexpected character '@'"},
+			{"digraph {\n  /* a\n comment */ A -> ;\n}", 3, "expected identifier"},
+			{"digraph {\n  A [label=x\n}", 3, "expected identifier, got \"}\""},
+		}
+
+		Convey("When each is converted to Mermaid", func() {
+			Convey("Then each error names its line once", func() {
+				for _, c := range cases {
+					_, err := dot2svg.ToMermaid([]byte(c.src))
+					var pe *dot2svg.ParseError
+					So(errors.As(err, &pe), ShouldBeTrue)
+					So(pe.Line, ShouldEqual, c.line)
+					So(pe.Msg, ShouldContainSubstring, c.msg)
+					So(err.Error(), ShouldNotContainSubstring, "dot2svg: dot2svg:")
+				}
 			})
 		})
 	})
@@ -275,18 +306,22 @@ func TestRenderProducesSVG(t *testing.T) {
 // terraform graph output, with placeholder resource names), and a
 // genuinely generated `go tool pprof -dot` profile of a real CPU profile.
 // dot2svg must not choke on what these tools actually produce.
-var realFixtures = []struct {
+func realFixtures() []struct {
 	file     string
 	contains []string
-}{
-	{"makefile_deps.dot", []string{"all", "build", "test", "vendor", "clean"}},
-	{"terraform_plan.dot", []string{"kube_config", "cloud_token"}},
-	{"pprof_fib.dot", []string{"fib", "runtime"}},
+} {
+	return []struct {
+		file     string
+		contains []string
+	}{
+		{"makefile_deps.dot", []string{"all", "build", "test", "vendor", "clean"}},
+		{"terraform_plan.dot", []string{"kube_config", "cloud_token"}},
+		{"pprof_fib.dot", []string{"fib", "runtime"}},
+	}
 }
 
 func TestRealFixtures(t *testing.T) {
-	for _, fx := range realFixtures {
-		fx := fx
+	for _, fx := range realFixtures() {
 		Convey("Given the real-world DOT file "+fx.file, t, func() {
 			src, err := os.ReadFile(filepath.Join("testdata", fx.file))
 			So(err, ShouldBeNil)
