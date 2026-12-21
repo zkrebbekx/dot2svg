@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/zkrebbekx/dot2svg/compare/v0.1.1...v0.2.0) (2026-12-21)
+
+
+### Bug Fixes
+
+* keep brackets, parens and quotes in labels; take go-mermaid v0.2.2 ([#16](https://github.com/zkrebbekx/dot2svg/issues/16)) ([b413268](https://github.com/zkrebbekx/dot2svg/commit/b413268e47674841ddc3b967aad235fba17bf656))
+
 ## [0.1.1](https://github.com/zkrebbekx/dot2svg/compare/v0.1.0...v0.1.1) (2026-09-10)
 
 
