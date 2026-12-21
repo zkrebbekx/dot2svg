@@ -1,9 +1,6 @@
 package dot2svg
 
-import (
-	"fmt"
-	"strings"
-)
+import "strings"
 
 type tokenKind int
 
@@ -56,11 +53,12 @@ func (l *lexer) tokens() ([]token, error) {
 	}
 }
 
-func (l *lexer) at(off int) rune {
-	if l.pos+off >= len(l.src) {
+// peek returns the rune after the current one, or 0 at the end.
+func (l *lexer) peek() rune {
+	if l.pos+1 >= len(l.src) {
 		return 0
 	}
-	return l.src[l.pos+off]
+	return l.src[l.pos+1]
 }
 
 func (l *lexer) next() (token, error) {
@@ -98,22 +96,22 @@ func (l *lexer) next() (token, error) {
 		l.pos++
 		return token{kind: tokColon, val: ":", line: line}, nil
 	case '-':
-		if l.at(1) == '>' {
+		if l.peek() == '>' {
 			l.pos += 2
 			return token{kind: tokArrow, val: "->", line: line}, nil
 		}
-		if l.at(1) == '-' {
+		if l.peek() == '-' {
 			l.pos += 2
 			return token{kind: tokEdgeOp, val: "--", line: line}, nil
 		}
-		return token{}, fmt.Errorf("dot2svg: line %d: unexpected '-'", line)
+		return token{}, parseErrorf(line, "unexpected '-'")
 	case '"':
 		return l.lexString()
 	default:
 		if isIdentStart(c) {
 			return l.lexIdent(), nil
 		}
-		return token{}, fmt.Errorf("dot2svg: line %d: unexpected character %q", line, c)
+		return token{}, parseErrorf(line, "unexpected character %q", c)
 	}
 }
 
@@ -126,27 +124,33 @@ func (l *lexer) skipSpaceAndComments() {
 			l.pos++
 		case c == ' ' || c == '\t' || c == '\r':
 			l.pos++
-		case c == '/' && l.at(1) == '/':
-			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
-				l.pos++
-			}
-		case c == '#':
-			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
-				l.pos++
-			}
-		case c == '/' && l.at(1) == '*':
-			l.pos += 2
-			for l.pos < len(l.src) && (l.src[l.pos] != '*' || l.at(1) != '/') {
-				if l.src[l.pos] == '\n' {
-					l.line++
-				}
-				l.pos++
-			}
-			l.pos += 2
+		case c == '#' || (c == '/' && l.peek() == '/'):
+			l.skipLine()
+		case c == '/' && l.peek() == '*':
+			l.skipBlockComment()
 		default:
 			return
 		}
 	}
+}
+
+// skipLine moves to the newline that ends a // or # comment.
+func (l *lexer) skipLine() {
+	for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+		l.pos++
+	}
+}
+
+// skipBlockComment moves past a /* */ comment, counting its newlines.
+func (l *lexer) skipBlockComment() {
+	l.pos += 2
+	for l.pos < len(l.src) && (l.src[l.pos] != '*' || l.peek() != '/') {
+		if l.src[l.pos] == '\n' {
+			l.line++
+		}
+		l.pos++
+	}
+	l.pos += 2
 }
 
 // lexString reads a quoted DOT string, unescaping \" and \\, and leaving
@@ -158,7 +162,7 @@ func (l *lexer) lexString() (token, error) {
 	var b strings.Builder
 	for {
 		if l.pos >= len(l.src) {
-			return token{}, fmt.Errorf("dot2svg: line %d: unterminated string", line)
+			return token{}, parseErrorf(line, "unterminated string")
 		}
 		c := l.src[l.pos]
 		if c == '"' {

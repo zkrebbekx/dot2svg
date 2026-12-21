@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// toMermaid renders g as Mermaid flowchart source. Nodes inside a DOT
+// mermaidSource renders g as Mermaid flowchart source. Nodes inside a DOT
 // subgraph/cluster are grouped into a Mermaid subgraph; nodes outside any
 // cluster are emitted at the top level alongside those blocks.
-func toMermaid(g *Graph) string {
+func mermaidSource(g *Graph) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "graph %s\n", g.RankDir)
 

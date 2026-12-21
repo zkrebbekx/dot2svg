@@ -2,6 +2,7 @@ package dot2svg
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -32,12 +33,8 @@ type attrs map[string]string
 
 func mergeAttrs(base, override attrs) attrs {
 	merged := make(attrs, len(base)+len(override))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range override {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, override)
 	return merged
 }
 
@@ -82,11 +79,12 @@ func (p *parser) isKeyword(word string) bool {
 	return t.kind == tokIdent && strings.EqualFold(t.val, word)
 }
 
-func (p *parser) expect(kind tokenKind, what string) (token, error) {
+func (p *parser) expect(kind tokenKind, what string) error {
 	if p.cur().kind != kind {
-		return token{}, fmt.Errorf("dot2svg: line %d: expected %s, got %q", p.cur().line, what, p.cur().val)
+		return parseErrorf(p.cur().line, "expected %s, got %q", what, p.cur().val)
 	}
-	return p.advance(), nil
+	p.advance()
+	return nil
 }
 
 func (p *parser) parseGraph() error {
@@ -101,19 +99,18 @@ func (p *parser) parseGraph() error {
 		p.g.Directed = false
 		p.advance()
 	default:
-		return fmt.Errorf("dot2svg: line %d: expected 'graph' or 'digraph', got %q", p.cur().line, p.cur().val)
+		return parseErrorf(p.cur().line, "expected 'graph' or 'digraph', got %q", p.cur().val)
 	}
 	if p.cur().kind == tokIdent || p.cur().kind == tokString {
 		p.advance() // graph name, unused
 	}
-	if _, err := p.expect(tokLBrace, "'{'"); err != nil {
+	if err := p.expect(tokLBrace, "'{'"); err != nil {
 		return err
 	}
 	if err := p.parseStmtList(scope{}); err != nil {
 		return err
 	}
-	_, err := p.expect(tokRBrace, "'}'")
-	return err
+	return p.expect(tokRBrace, "'}'")
 }
 
 func (p *parser) parseStmtList(s scope) error {
@@ -132,36 +129,15 @@ func (p *parser) parseStmt(s *scope) error {
 	if p.isKeyword("subgraph") || p.cur().kind == tokLBrace {
 		return p.parseSubgraph(s)
 	}
-	if p.isKeyword("node") && p.toks[p.next1()].kind == tokLBracket {
-		p.advance()
-		a, err := p.parseAttrList()
-		if err != nil {
-			return err
+	if p.toks[p.next1()].kind == tokLBracket {
+		for _, kw := range [...]string{"node", "edge", "graph"} {
+			if p.isKeyword(kw) {
+				return p.parseDefaults(s, kw)
+			}
 		}
-		s.nodeDefaults = mergeAttrs(s.nodeDefaults, a)
-		return nil
 	}
-	if p.isKeyword("edge") && p.toks[p.next1()].kind == tokLBracket {
-		p.advance()
-		a, err := p.parseAttrList()
-		if err != nil {
-			return err
-		}
-		s.edgeDefaults = mergeAttrs(s.edgeDefaults, a)
-		return nil
-	}
-	if p.isKeyword("graph") && p.toks[p.next1()].kind == tokLBracket {
-		p.advance()
-		a, err := p.parseAttrList()
-		if err != nil {
-			return err
-		}
-		p.applyGraphAttrs(s, a)
-		return nil
-	}
-
 	if p.cur().kind != tokIdent && p.cur().kind != tokString {
-		return fmt.Errorf("dot2svg: line %d: unexpected token %q", p.cur().line, p.cur().val)
+		return parseErrorf(p.cur().line, "unexpected token %q", p.cur().val)
 	}
 	id1 := p.advance().val
 	p.skipPort()
@@ -175,7 +151,31 @@ func (p *parser) parseStmt(s *scope) error {
 		p.applyGraphAttrs(s, attrs{strings.ToLower(id1): val})
 		return nil
 	}
+	return p.parseNodeOrEdges(s, id1)
+}
 
+// parseDefaults reads a `node [...]`, `edge [...]` or `graph [...]`
+// statement. kw is the keyword at the current token.
+func (p *parser) parseDefaults(s *scope, kw string) error {
+	p.advance()
+	a, err := p.parseAttrList()
+	if err != nil {
+		return err
+	}
+	switch kw {
+	case "node":
+		s.nodeDefaults = mergeAttrs(s.nodeDefaults, a)
+	case "edge":
+		s.edgeDefaults = mergeAttrs(s.edgeDefaults, a)
+	default:
+		p.applyGraphAttrs(s, a)
+	}
+	return nil
+}
+
+// parseNodeOrEdges reads the rest of a node statement or an edge chain
+// (A -> B -> C) whose first ID, id1, is already read.
+func (p *parser) parseNodeOrEdges(s *scope, id1 string) error {
 	ids := []string{id1}
 	for p.cur().kind == tokArrow || p.cur().kind == tokEdgeOp {
 		p.advance()
@@ -203,7 +203,7 @@ func (p *parser) parseStmt(s *scope) error {
 	for _, id := range ids {
 		p.registerNode(s, id, nil)
 	}
-	for i := 0; i < len(ids)-1; i++ {
+	for i := range len(ids) - 1 {
 		p.addEdge(s, ids[i], ids[i+1], own)
 	}
 	return nil
@@ -220,7 +220,7 @@ func (p *parser) next1() int {
 
 func (p *parser) readID() (string, error) {
 	if p.cur().kind != tokIdent && p.cur().kind != tokString {
-		return "", fmt.Errorf("dot2svg: line %d: expected identifier, got %q", p.cur().line, p.cur().val)
+		return "", parseErrorf(p.cur().line, "expected identifier, got %q", p.cur().val)
 	}
 	return p.advance().val, nil
 }
@@ -258,7 +258,7 @@ func (p *parser) parseAttrList() (attrs, error) {
 				p.advance()
 			}
 		}
-		if _, err := p.expect(tokRBracket, "']'"); err != nil {
+		if err := p.expect(tokRBracket, "']'"); err != nil {
 			return nil, err
 		}
 	}
@@ -286,14 +286,13 @@ func (p *parser) parseSubgraph(s *scope) error {
 	inner := s.clone()
 	inner.cluster = id
 
-	if _, err := p.expect(tokLBrace, "'{'"); err != nil {
+	if err := p.expect(tokLBrace, "'{'"); err != nil {
 		return err
 	}
 	if err := p.parseStmtList(inner); err != nil {
 		return err
 	}
-	_, err := p.expect(tokRBrace, "'}'")
-	return err
+	return p.expect(tokRBrace, "'}'")
 }
 
 func (p *parser) registerNode(s *scope, key string, own attrs) {

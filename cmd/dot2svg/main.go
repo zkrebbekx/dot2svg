@@ -17,6 +17,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -24,63 +25,80 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zkrebbekx/dot2svg"
 	mermaid "github.com/zkrebbekx/go-mermaid"
 	"github.com/zkrebbekx/go-mermaid/raster"
+
+	"github.com/zkrebbekx/dot2svg"
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
+var (
+	errOutWithBatch = errors.New("-o cannot be used with multiple input files")
+	errBadFormat    = errors.New("unknown -format (want svg, mmd, or png)")
+)
+
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "dot2svg:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	format := flag.String("format", "svg", "output format: svg, mmd, png")
-	out := flag.String("o", "", "output file (single-input mode only; default stdout)")
-	theme := flag.String("theme", "default", "color theme: default, dark, neutral, forest, base")
-	scale := flag.Float64("scale", 1, "PNG scale factor")
-	showVersion := flag.Bool("version", false, "print version and exit")
-	flag.Usage = usage
-	flag.Parse()
+// options holds the parsed render flags.
+type options struct {
+	format string
+	scale  float64
+	opts   []mermaid.Option
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("dot2svg", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	format := fs.String("format", "svg", "output format: svg, mmd, png")
+	out := fs.String("o", "", "output file (single-input mode only; default stdout)")
+	theme := fs.String("theme", "default", "color theme: default, dark, neutral, forest, base")
+	scale := fs.Float64("scale", 1, "PNG scale factor")
+	showVersion := fs.Bool("version", false, "print version and exit")
+	fs.Usage = func() { usage(fs) }
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if *showVersion {
-		fmt.Println("dot2svg", version)
-		return nil
+		_, err := fmt.Fprintln(stdout, "dot2svg", version)
+		return err
 	}
 
-	opts := []mermaid.Option{mermaid.WithTheme(mermaid.Theme(*theme))}
+	o := options{format: *format, scale: *scale, opts: []mermaid.Option{mermaid.WithTheme(mermaid.Theme(*theme))}}
 
-	args := flag.Args()
-	if len(args) > 1 {
+	files := fs.Args()
+	if len(files) > 1 {
 		if *out != "" {
-			return fmt.Errorf("-o cannot be used with multiple input files")
+			return errOutWithBatch
 		}
-		return renderBatch(args, *format, opts, *scale)
+		return renderBatch(files, o, stderr)
 	}
 
-	src, err := readInput(firstArg(args))
+	src, err := readInput(firstArg(files), stdin)
 	if err != nil {
 		return err
 	}
-	data, err := renderBytes(src, *format, opts, *scale)
+	data, err := o.render(src)
 	if err != nil {
 		return err
 	}
 	if *out == "" || *out == "-" {
-		_, err = os.Stdout.Write(data)
+		_, err = stdout.Write(data)
 		return err
 	}
-	return os.WriteFile(*out, data, 0o644)
+	return writeFile(*out, data)
 }
 
-// renderBytes produces output in the requested format for one DOT document.
-func renderBytes(src []byte, format string, opts []mermaid.Option, scale float64) ([]byte, error) {
-	switch format {
+// render produces output in the requested format for one DOT document.
+func (o options) render(src []byte) ([]byte, error) {
+	switch o.format {
 	case "mmd":
 		mmd, err := dot2svg.ToMermaid(src)
 		return []byte(mmd), err
@@ -89,35 +107,37 @@ func renderBytes(src []byte, format string, opts []mermaid.Option, scale float64
 		if err != nil {
 			return nil, err
 		}
-		return raster.PNG(mmd, scale, opts...)
+		return raster.PNG(mmd, o.scale, o.opts...)
 	case "svg":
-		return dot2svg.Render(src, opts...)
+		return dot2svg.Render(src, o.opts...)
 	default:
-		return nil, fmt.Errorf("unknown -format %q (want svg, mmd, or png)", format)
+		return nil, fmt.Errorf("%w: %q", errBadFormat, o.format)
 	}
 }
 
 // renderBatch renders each input file to a sibling output file, with the
-// extension matching format.
-func renderBatch(files []string, format string, opts []mermaid.Option, scale float64) error {
-	ext, err := extFor(format)
+// extension matching the format.
+func renderBatch(files []string, o options, stderr io.Writer) error {
+	ext, err := extFor(o.format)
 	if err != nil {
 		return err
 	}
 	for _, f := range files {
-		src, err := os.ReadFile(f)
+		src, err := os.ReadFile(filepath.Clean(f))
 		if err != nil {
 			return err
 		}
-		data, err := renderBytes(src, format, opts, scale)
+		data, err := o.render(src)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f, err)
 		}
 		dst := strings.TrimSuffix(f, filepath.Ext(f)) + ext
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := writeFile(dst, data); err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stderr, "wrote", dst)
+		if _, err := fmt.Fprintln(stderr, "wrote", dst); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -131,15 +151,29 @@ func extFor(format string) (string, error) {
 	case "png":
 		return ".png", nil
 	default:
-		return "", fmt.Errorf("unknown -format %q (want svg, mmd, or png)", format)
+		return "", fmt.Errorf("%w: %q", errBadFormat, format)
 	}
 }
 
-func readInput(path string) ([]byte, error) {
+func readInput(path string, stdin io.Reader) ([]byte, error) {
 	if path == "" || path == "-" {
-		return io.ReadAll(os.Stdin)
+		return io.ReadAll(stdin)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(filepath.Clean(path))
+}
+
+// writeFile writes data to path with os.Create, so the file mode follows the
+// umask like any other file the user creates.
+func writeFile(path string, data []byte) error {
+	f, err := os.Create(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func firstArg(args []string) string {
@@ -149,13 +183,13 @@ func firstArg(args []string) string {
 	return args[0]
 }
 
-func usage() {
-	fmt.Fprintf(os.Stderr, `dot2svg %s - render Graphviz DOT to SVG (pure Go, no graphviz binary)
+func usage(fs *flag.FlagSet) {
+	_, _ = fmt.Fprintf(fs.Output(), `dot2svg %s - render Graphviz DOT to SVG (pure Go, no graphviz binary)
 
 Usage:
   dot2svg [flags] [input ...]
 
 Flags:
 `, version)
-	flag.PrintDefaults()
+	fs.PrintDefaults()
 }
