@@ -101,17 +101,19 @@ func sanitizeID(name string) string {
 
 // mermaidSafe makes label text safe to embed in Mermaid shape/edge-label
 // delimiters. go-mermaid's lexer scans for a shape's closing delimiter (or
-// a pipe label's closing '|') as a plain substring search, with no escape
-// syntax — a stray ']', ')', '}', '|', or '"' in the text would terminate
-// the shape or label early. DOT labels (especially from tools like
-// `terraform graph` or `go tool pprof -dot`) routinely contain brackets and
-// parens, so those characters are stripped rather than passed through.
+// a pipe label's closing '|') as a plain substring search, so a stray ']',
+// ')', '}', '|' or '"' in the text would end the shape or label early. DOT
+// labels (especially from tools like `terraform graph` or `go tool pprof
+// -dot`) routinely contain brackets and parens. Each such character is
+// written as a Mermaid entity code, such as #91; for '[', which go-mermaid
+// draws as the character itself. '#' is encoded too, so DOT text that looks
+// like an entity code stays as written.
 func mermaidSafe(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch r {
-		case '[', ']', '(', ')', '{', '}', '|', '"', '`':
-			b.WriteRune(' ')
+		case '[', ']', '(', ')', '{', '}', '|', '"', '`', '#', ';':
+			fmt.Fprintf(&b, "#%d;", r)
 		default:
 			b.WriteRune(r)
 		}

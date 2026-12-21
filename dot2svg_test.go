@@ -194,9 +194,34 @@ func TestToMermaidBasics(t *testing.T) {
 		Convey("When converted to Mermaid", func() {
 			mmd, err := dot2svg.ToMermaid(src)
 
-			Convey("Then brackets and parens are stripped so the shape delimiter isn't confused", func() {
+			Convey("Then brackets and parens become entity codes so the shape delimiter isn't confused", func() {
 				So(err, ShouldBeNil)
-				So(mmd, ShouldContainSubstring, "n1[root thing expand]")
+				So(mmd, ShouldContainSubstring, "n1[#91;root#93; thing #40;expand#41;]")
+			})
+		})
+
+		Convey("When rendered to SVG", func() {
+			svg, err := dot2svg.Render(src)
+
+			Convey("Then the label keeps its brackets and parens", func() {
+				So(err, ShouldBeNil)
+				So(string(svg), ShouldContainSubstring, ">[root] thing (expand)<")
+			})
+		})
+	})
+
+	Convey("Given labels with a pipe, a quote, a hash and text that looks like an entity code", t, func() {
+		src := []byte(`digraph { subgraph cluster_x { label="[mod]"; A [label="a|b \"c\" C# #quot;"] } A -> B [label="x|y"] }`)
+
+		Convey("When rendered to SVG", func() {
+			svg, err := dot2svg.Render(src)
+
+			Convey("Then every label is drawn exactly as written in the DOT source", func() {
+				So(err, ShouldBeNil)
+				out := string(svg)
+				So(out, ShouldContainSubstring, `>a|b &quot;c&quot; C# #quot;<`)
+				So(out, ShouldContainSubstring, `>x|y<`)
+				So(out, ShouldContainSubstring, `>[mod]<`)
 			})
 		})
 	})
