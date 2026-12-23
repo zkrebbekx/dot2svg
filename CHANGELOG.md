@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/zkrebbekx/dot2svg/compare/v0.2.1...v0.2.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** update go-mermaid to v0.4.2 ([#21](https://github.com/zkrebbekx/dot2svg/issues/21)) ([3ca2bfd](https://github.com/zkrebbekx/dot2svg/commit/3ca2bfd1d3bf28c38561f4f89ea730235892d1e7))
+
 ## [0.2.1](https://github.com/zkrebbekx/dot2svg/compare/v0.2.0...v0.2.1) (2026-12-21)
 
 
